@@ -117,8 +117,10 @@
   .phieu .ky-ten{display:flex;justify-content:space-around;margin-top:22px;padding-bottom:70px;text-align:center;font-weight:600}
   .phieu .ky-ten span{display:block;font-weight:400;font-style:italic;font-size:12px;color:#555}
   .tru-dong>*{min-width:0;width:100%}
-  .tru-dong{display:grid;grid-template-columns:140px 1fr 120px 32px;gap:6px;margin-bottom:6px}
-  @media (max-width:520px){ .tru-dong{grid-template-columns:1fr 1fr 32px} .tru-dong input[data-f=nd]{grid-column:1/4;grid-row:2} }
+  .tru-dong{display:grid;grid-template-columns:150px 140px 140px 1fr 120px 32px;gap:6px;margin-bottom:8px;align-items:center}
+  .tru-dong .tinh{grid-column:1/-1;font-size:12px;color:var(--mo);margin-top:-2px}
+  @media (max-width:1300px){ .tru-dong{grid-template-columns:1fr 1fr 1fr 32px}
+    .tru-dong .nutx{grid-column:4;grid-row:1} .tru-dong input[data-f=nd]{grid-column:1/3;grid-row:2} .tru-dong input[data-f=tien]{grid-column:3;grid-row:2} }
 
   dialog{border:0;border-radius:12px;padding:0;max-width:min(520px,94vw);box-shadow:0 10px 40px rgba(0,0,0,.3)}
   dialog::backdrop{background:rgba(0,0,0,.35)}
@@ -239,7 +241,8 @@
           </div>
           <h3>Khoản trừ</h3>
           <div id="dsTru"></div>
-          <button class="btn nho" id="nutThemTru">＋ Thêm khoản trừ</button>
+          <div class="hang" style="gap:6px"><button class="btn nho" id="nutThemTru">＋ Khoản trừ 1 lần</button><button class="btn nho" id="nutThemCom">＋ Trừ theo ngày đi làm (tiền cơm…)</button></div>
+          <p class="goiy" style="margin:6px 0 0">Ô số tiền gõ được phép tính: <b>35*7</b>, <b>35k x 7</b>. Số dưới 1.000 tự hiểu là nghìn (245 = 245.000đ).</p>
           <h3>Ghi chú trên phiếu</h3>
           <textarea id="ghiChuPhieu" rows="2" style="width:100%" placeholder="VD: Đã chuyển khoản ngày 12/12"></textarea>
         </div>
@@ -367,6 +370,14 @@ function moi() {
 let D;
 try { D = JSON.parse(localStorage.getItem(KEY)) || moi(); } catch (e) { D = moi(); }
 D = Object.assign(moi(), D); D.cfg = Object.assign(moi().cfg, D.cfg);
+// bản cũ: số tiền < 1000 là nghìn đồng (vd giá 22,5 = 22.500đ/giờ, trừ 245 = 245.000đ)
+if (!(D.cfg.ver >= 2)) {
+  const x = v => (v > 0 && v < 1000) ? v * 1000 : v;
+  for (const key in D.gia) D.gia[key] = x(D.gia[key]);
+  D.ky.forEach(k => k.dong.forEach(r => { r.gia = x(r.gia); }));
+  D.tru.forEach(t => { t.tien = x(t.tien); });
+  D.cfg.ver = 2;
+}
 // bản cũ: khoản trừ/ghi chú gắn theo kỳ → chuyển sang có ngày
 for (const k of D.ky) if (k.tt) {
   for (const [ns, tt] of Object.entries(k.tt)) {
@@ -418,10 +429,11 @@ function caCua(g) { // giá lẻ mà nhân giờ ca ra tròn nghìn → hiển t
 }
 const giaTxt = g => { if (!g) return 'CHƯA CÓ GIÁ'; const k = caCua(g); return k ? `${fmtGia(k.c)}/ca ${soGio(k.h)}h` : `${fmtGia(g)}/giờ`; };
 const giaNhap = g => { if (!g) return ''; const k = caCua(g); return k ? `${fmtGia(k.c)}/${soGio(k.h)}` : fmtGia(g); };
-function docTien(s) { // "25k", "25.000", "280k/12", "23333,33"
-  s = String(s ?? '').trim().toLowerCase().replace(/\s|đ|vnd/g, '');
+function docTien(s) { // "25k", "25.000", "280k/12", "35*7", "35x7+20" ; số < 1000 hiểu là nghìn đồng
+  s = String(s ?? '').trim().toLowerCase().replace(/\s|đ|vnd/g, '').replace(/×/g, '*').replace(/(\d|k)x(?=\d)/g, '$1*');
   if (!s) return null;
   const mot = t => {
+    t = t.replace(/h$/, '');
     let k = 1; if (/k$/.test(t)) { k = 1000; t = t.slice(0, -1); } else if (/tr$/.test(t)) { k = 1e6; t = t.slice(0, -2); }
     if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
     else if (/^\d{1,3}(,\d{3})+$/.test(t)) t = t.replace(/,/g, '');
@@ -430,9 +442,18 @@ function docTien(s) { // "25k", "25.000", "280k/12", "23333,33"
     if (!/^\d+(\.\d+)?$/.test(t)) return NaN;
     return parseFloat(t) * k;
   };
-  const p = s.split('/');
-  if (p.length === 2) { const a = mot(p[0]), b = parseFloat(p[1].replace(',', '.').replace(/h$/, '')); return b > 0 ? a / b : NaN; }
-  return mot(s);
+  const tk = s.split(/([+\-*/])/);
+  if (tk.length % 2 === 0 || tk[0] === '') return NaN;
+  const cong = []; let cur = mot(tk[0]), dau = 1;
+  for (let n = 1; n < tk.length; n += 2) {
+    const op = tk[n], v = mot(tk[n + 1]);
+    if (op === '*') cur *= v; else if (op === '/') cur = v > 0 ? cur / v : NaN;
+    else { cong.push(dau * cur); dau = op === '-' ? -1 : 1; cur = v; }
+  }
+  cong.push(dau * cur);
+  const r = cong.reduce((a, b) => a + b, 0);
+  if (isNaN(r)) return NaN;
+  return r > 0 && r < 1000 ? r * 1000 : r;
 }
 const CS = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
 function doc3(n, du) {
@@ -494,7 +515,7 @@ function nhanKhoang(tu, den) {
 function nguoiTrongKhoang(tu, den) {
   const s = new Set();
   for (const k of D.ky) for (const r of k.dong) if (!s.has(r.ns) && Object.keys(r.cong).some(d => d >= tu && d <= den && d >= k.tu && d <= k.den)) s.add(r.ns);
-  for (const t of D.tru) if (t.ngay >= tu && t.ngay <= den && (t.tien || t.nd)) s.add(t.ns);
+  for (const t of D.tru) if (t.ngay <= den && (t.kieu === 'ngay' ? (t.den || t.ngay) : t.ngay) >= tu && (t.tien || t.nd)) s.add(t.ns);
   return [...s].sort((a, b) => nsOf(a).ten.localeCompare(nsOf(b).ten, 'vi'));
 }
 const ghiChuKey = (ns, tu, den) => `${ns}|${tu}|${den}`;
@@ -536,9 +557,22 @@ function phieuCua(nsId, tu, den) {
     hang.push({ nd, tien, gc });
   }
   let tru = 0;
-  for (const t of D.tru.filter(t => t.ns === nsId && trong(t.ngay) && (t.tien || t.nd)).sort((a, b) => a.ngay.localeCompare(b.ngay))) {
-    tru += t.tien || 0;
-    hang.push({ nd: 'Trừ: ' + (t.nd || '(khoản trừ)'), tien: -(t.tien || 0), gc: 'Ngày ' + ddmm(t.ngay) });
+  const chiTietTru = {};
+  for (const t of D.tru.filter(t => t.ns === nsId && (t.tien || t.nd)).sort((a, b) => a.ngay.localeCompare(b.ngay))) {
+    let tien = t.tien || 0, gc;
+    if (t.kieu === 'ngay') {
+      const a = t.ngay > tu ? t.ngay : tu, b = (t.den || t.ngay) < den ? (t.den || t.ngay) : den;
+      if (a > b) continue;
+      const soNgay = [...ngayLam].filter(d => d >= a && d <= b).length;
+      tien = tien * soNgay; chiTietTru[t.id] = { soNgay, tien };
+      if (!soNgay) continue;
+      gc = `${fmtGia(t.tien)} × ${soNgay} ngày (${a === b ? ddmm(a) : ddmm(a) + ' – ' + ddmm(b)})`;
+    } else {
+      if (!trong(t.ngay)) continue;
+      gc = 'Ngày ' + ddmm(t.ngay);
+    }
+    tru += tien;
+    hang.push({ nd: 'Trừ: ' + (t.nd || '(khoản trừ)'), tien: -tien, gc });
   }
   ngayLam.forEach(d => ngayNghi.delete(d));
   const lam = [...ngayLam].sort(), nghi = [...ngayNghi].sort();
@@ -546,7 +580,7 @@ function phieuCua(nsId, tu, den) {
   const motGia = cacGia.size === 1 ? [...cacGia][0] : null;
   const nd = d => nhieuThang ? ddmm(d) : d.slice(8, 10);
   return {
-    ns, tu, den, nhan: nhanKhoang(tu, den), hang, luong, tru, tong, chu: bangChu(tong), tongGio,
+    ns, tu, den, nhan: nhanKhoang(tu, den), hang, luong, tru, tong, chiTietTru, chu: bangChu(tong), tongGio,
     dauDong: motGia ? `${ns.ten} - (${giaTxt(motGia)})` : ns.ten,
     diLam: lam.length ? `Đi làm: ${String(lam.length).padStart(2, '0')} ngày (${soGio(tongGio)} giờ) từ ${ddmm(lam[0])} - ${ddmm(lam[lam.length - 1])}` : 'Đi làm: 0 ngày',
     nghi: `Nghỉ: ${nghi.length} ngày` + (nghi.length ? ` (${nghi.map(nd).join(', ')})` : ''),
@@ -833,35 +867,52 @@ $('#phNhanh').addEventListener('click', e => {
   datKhoang(r[0], r[1]);
 });
 $('#dsPhieu').addEventListener('click', e => { const m = e.target.closest('.muc[data-id]'); if (!m) return; phieuChon = m.dataset.id; vePhieuTab(); });
-const truCua = id => { const k = khoang(); return D.tru.filter(t => t.ns === id && t.ngay >= k.tu && t.ngay <= k.den).sort((a, b) => a.ngay.localeCompare(b.ngay)); };
+const denCua = t => t.kieu === 'ngay' ? (t.den || t.ngay) : t.ngay;
+const truCua = id => { const k = khoang(); return D.tru.filter(t => t.ns === id && t.ngay <= k.den && denCua(t) >= k.tu).sort((a, b) => a.ngay.localeCompare(b.ngay)); };
 function veMotPhieu() {
   if (!phieuChon) { $('#xemPhieu').innerHTML = '<p style="text-align:center;color:#777">Chưa có phiếu. Chọn khoảng ngày khác, hoặc chấm công ở tab Chấm công.</p>'; return; }
-  const k = khoang();
+  const k = khoang(), p = ph(phieuChon);
   $('#tenPhieu').textContent = nsOf(phieuChon).ten;
-  $('#dsTru').innerHTML = truCua(phieuChon).map(t => `<div class="tru-dong" data-id="${t.id}"><input type="date" data-f="ngay" value="${t.ngay}" min="${k.tu}" max="${k.den}"><input type="text" data-f="nd" value="${esc(t.nd)}" placeholder="Nội dung (tạm ứng, đồng phục…)"><input type="text" data-f="tien" class="so" value="${t.tien ? fmt(t.tien) : ''}" placeholder="Số tiền"><button class="nutx" data-a="xoa">✕</button></div>`).join('') || '<p class="goiy" style="margin:0 0 6px">Không có.</p>';
+  $('#dsTru').innerHTML = truCua(phieuChon).map(t => {
+    const mn = t.kieu === 'ngay', ct = (p.chiTietTru || {})[t.id];
+    return `<div class="tru-dong${mn ? ' moingay' : ''}" data-id="${t.id}">
+      <select data-f="kieu"><option value="lan">Trừ 1 lần</option><option value="ngay"${mn ? ' selected' : ''}>Mỗi ngày đi làm</option></select>
+      <input type="date" data-f="ngay" value="${t.ngay}" title="${mn ? 'Từ ngày' : 'Ngày'}">
+      ${mn ? `<input type="date" data-f="den" value="${denCua(t)}" title="Đến ngày">` : '<span></span>'}
+      <input type="text" data-f="nd" value="${esc(t.nd)}" placeholder="Nội dung (tạm ứng, tiền cơm…)">
+      <input type="text" data-f="tien" class="so" value="${t.tien ? fmt(t.tien) : ''}" placeholder="${mn ? 'Tiền/ngày' : 'Số tiền'}" title="Gõ được phép tính: 35*7, 35k x 7, 200+50">
+      <button class="nutx" data-a="xoa">✕</button>
+      ${mn ? `<div class="tinh">${ct && ct.soNgay ? `${fmt(t.tien)} × ${ct.soNgay} ngày đi làm = <b>${fmt(ct.tien)}</b>` : 'Không có ngày đi làm nào trong khoảng này'}</div>` : ''}
+    </div>`; }).join('') || '<p class="goiy" style="margin:0 0 6px">Không có.</p>';
   $('#ghiChuPhieu').value = D.ghiChu[ghiChuKey(phieuChon, k.tu, k.den)] || '';
-  $('#xemPhieu').innerHTML = htmlPhieu(ph(phieuChon));
+  $('#xemPhieu').innerHTML = htmlPhieu(p);
 }
-function capNhatXem() { $('#xemPhieu').innerHTML = htmlPhieu(ph(phieuChon)); veDsPhieu(); }
-$('#nutThemTru').addEventListener('click', () => {
+function veMotPhieuGiuCuon() { const y = window.scrollY; veMotPhieu(); window.scrollTo(0, y); }
+function capNhatXem() { veMotPhieuGiuCuon(); veDsPhieu(); }
+function themTru(kieu, nd) {
   const k = khoang(), nay = isoNay();
-  D.tru.push({ id: uid(), ns: phieuChon, ngay: nay >= k.tu && nay <= k.den ? nay : k.den, nd: '', tien: 0 });
-  luu(); veMotPhieu(); const a = $$('#dsTru input[data-f=nd]'); a[a.length - 1].focus();
-});
+  D.tru.push(kieu === 'ngay' ? { id: uid(), ns: phieuChon, kieu, ngay: k.tu, den: k.den, nd, tien: 0 }
+    : { id: uid(), ns: phieuChon, kieu, ngay: nay >= k.tu && nay <= k.den ? nay : k.den, nd, tien: 0 });
+  luu(); veMotPhieu();
+  const a = $$(`#dsTru input[data-f=${nd ? 'tien' : 'nd'}]`); a[a.length - 1].focus();
+}
+$('#nutThemTru').addEventListener('click', () => themTru('lan', ''));
+$('#nutThemCom').addEventListener('click', () => themTru('ngay', 'Tiền cơm'));
 $('#dsTru').addEventListener('change', e => {
   const d = e.target.closest('.tru-dong'); if (!d) return;
-  const t = D.tru.find(x => x.id === d.dataset.id), f = e.target.dataset.f;
-  if (f === 'nd') t.nd = e.target.value.trim();
-  else if (f === 'ngay') {
-    const k = khoang(), v = e.target.value;
-    if (!v) { e.target.value = t.ngay; return; }
-    t.ngay = v; luu();
-    if (v < k.tu || v > k.den) alert('Ngày này nằm ngoài khoảng đang xem — khoản trừ sẽ hiện ở phiếu của khoảng chứa ngày đó.');
-    vePhieuTab(); return;
+  const t = D.tru.find(x => x.id === d.dataset.id), f = e.target.dataset.f, v = e.target.value;
+  if (f === 'nd') t.nd = v.trim();
+  else if (f === 'kieu') { t.kieu = v; if (v === 'ngay') { const k = khoang(); t.ngay = k.tu; t.den = k.den; } }
+  else if (f === 'ngay' || f === 'den') {
+    if (!v) { veMotPhieu(); return; }
+    t[f] = v;
+    if (t.kieu === 'ngay' && denCua(t) < t.ngay) { if (f === 'ngay') t.den = v; else t.ngay = v; }
+    const k = khoang();
+    if (t.ngay > k.den || denCua(t) < k.tu) alert('Ngày này nằm ngoài khoảng đang xem — khoản trừ sẽ hiện ở phiếu của khoảng chứa ngày đó.');
   } else {
-    const v = docTien(e.target.value);
-    if (e.target.value.trim() && !(v >= 0)) { alert('Số tiền không đọc được. Ví dụ: 200000, 200k, 200.000'); return; }
-    t.tien = Math.round(v || 0); e.target.value = t.tien ? fmt(t.tien) : '';
+    const x = docTien(v);
+    if (v.trim() && !(x >= 0)) { alert('Số tiền không đọc được. Ví dụ: 245000, 245k, 35*7, 35k x 7'); return; }
+    t.tien = Math.round(x || 0);
   }
   luu(); capNhatXem();
 });
